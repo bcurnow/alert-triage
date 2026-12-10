@@ -112,3 +112,70 @@ def test_cooldown_held_alerts_that_have_since_resolved_are_not_listed(build):
     body = mailer.sent[1][1]
     assert 'Held back by the cooldown since the last digest (1): HostDown x1' in body
     assert store.incidents()[1][6] == 1
+
+
+def test_an_alert_that_clears_during_the_confirm_interval_is_not_mailed(build, config):
+    config.confirm_seconds = 900
+    alert = make_alert()
+    service, am, mailer, store = build(active={alert.fingerprint})
+    service.ingest([alert], now=0)
+    service.tick(now=300)
+    assert mailer.sent == []
+    assert service.pending() == 1
+    am.active = set()
+    service.tick(now=300 + 900)
+    assert mailer.sent == []
+    assert store.incidents()[0][3] == 'self_resolved'
+    assert service.pending() == 0
+
+
+def test_an_alert_still_firing_after_the_confirm_interval_is_mailed(build, config):
+    config.confirm_seconds = 900
+    alert = make_alert()
+    service, _, mailer, store = build(active={alert.fingerprint})
+    service.ingest([alert], now=0)
+    service.tick(now=300)
+    service.tick(now=300 + 899)
+    assert mailer.sent == []
+    service.tick(now=300 + 900)
+    assert len(mailer.sent) == 1
+    assert store.incidents()[0][3] == 'emailed'
+
+
+def test_an_alert_resent_while_confirming_does_not_start_a_second_incident(build, config):
+    config.confirm_seconds = 900
+    alert = make_alert()
+    service, _, mailer, _ = build(active={alert.fingerprint})
+    service.ingest([alert], now=0)
+    service.tick(now=300)
+    service.ingest([alert], now=600)
+    assert service.pending() == 1
+    service.tick(now=1200)
+    service.tick(now=2000)
+    assert len(mailer.sent) == 1
+
+
+def test_only_the_alerts_that_survive_both_checks_are_listed(build, config):
+    config.confirm_seconds = 900
+    flaps, stays, gone = make_alert(target='flaps'), make_alert(target='stays'), make_alert(target='gone')
+    service, am, mailer, store = build(active={flaps.fingerprint, stays.fingerprint})
+    service.ingest([flaps, stays, gone], now=0)
+    service.tick(now=300)
+    am.active = {stays.fingerprint}
+    service.tick(now=1200)
+    subject, body = mailer.sent[0]
+    assert subject.startswith('[triage] 1 alert')
+    assert store.incidents()[0][5] == 1
+    assert store.incidents()[0][4] == 3
+
+
+def test_confirm_check_failure_fails_open(build, config):
+    config.confirm_seconds = 900
+    alert = make_alert()
+    service, am, mailer, _ = build(active={alert.fingerprint})
+    service.ingest([alert], now=0)
+    service.tick(now=300)
+    am.fail = True
+    service.tick(now=1200)
+    assert len(mailer.sent) == 1
+    assert 'could not be queried' in mailer.sent[0][1]

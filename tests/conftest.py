@@ -34,7 +34,7 @@ class FakeMailer:
 
 @pytest.fixture
 def config():
-    return Config(mail_to='me@example.com', debounce_seconds=300, max_hold_seconds=1800, cooldown_seconds=21600)
+    return Config(mail_to='me@example.com', debounce_seconds=300, max_hold_seconds=1800, confirm_seconds=0, cooldown_seconds=21600)
 
 
 @pytest.fixture

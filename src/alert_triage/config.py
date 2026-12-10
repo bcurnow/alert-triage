@@ -14,6 +14,9 @@ class Config:
     debounce_seconds: int = 900
     # A storm that never goes quiet is still dispatched after this long.
     max_hold_seconds: int = 1800
+    # After the quiet period an alert still has to be firing this much later, at a second check, before it
+    # is mailed. Alerts that clear on their own inside this window cost no mail and no investigation.
+    confirm_seconds: int = 900
     # An alert (by Alertmanager fingerprint) already dispatched inside this window is not re-investigated.
     cooldown_seconds: int = 86400
     tick_seconds: int = 15

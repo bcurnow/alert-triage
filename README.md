@@ -33,11 +33,11 @@ Python 3.12 or newer and `python3-venv`:
 
 `alert-triage serve --config config.toml` receives Alertmanager webhooks (see
 [docs/alertmanager-route.md](docs/alertmanager-route.md)), clusters alerts into incidents, holds
-back anything mailed recently, confirms with Alertmanager that the alerts are still firing, and
-mails a plain-text digest. Pure standard library; state is a small SQLite file.
+back anything mailed recently, checks with Alertmanager that the alerts are still firing, waits one
+more confirm interval and checks again, and mails a plain-text digest of what survived both checks. Pure standard library; state is a small SQLite file.
 
 `alert-triage replay --days 30` runs the same pipeline over past Prometheus alert history to tune
-the debounce and cooldown settings before anything goes live. Copy `config.example.toml` to start.
+the debounce, confirm and cooldown settings before anything goes live. Copy `config.example.toml` to start.
 
 ## Status
 

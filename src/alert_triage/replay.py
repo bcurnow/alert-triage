@@ -93,7 +93,7 @@ def simulate(episodes, config):
         advance(when)
         clock[0] = alertmanager.now = when
         service.ingest([episode.alert()], when)
-    advance(clock[0] + config.max_hold_seconds + config.debounce_seconds + config.tick_seconds)
+    advance(clock[0] + config.max_hold_seconds + config.debounce_seconds + config.confirm_seconds + config.tick_seconds)
     return store.incidents(), len(mailer.sent)
 
 
