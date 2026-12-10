@@ -71,13 +71,13 @@ class _ReplayMailer:
         self.sent.append(subject)
 
 
-def simulate(episodes, config):
+def simulate(episodes, config, rules=None):
     """Drives the real Service over historical episodes on a simulated clock; returns its recorded incidents."""
     clock = [0.0]
     alertmanager = _ReplayAlertmanager(episodes)
     mailer = _ReplayMailer()
     store = Store(':memory:')
-    service = Service(config, store, alertmanager, mailer, clock=lambda: clock[0])
+    service = Service(config, store, alertmanager, mailer, clock=lambda: clock[0], rules=rules)
     # Alertmanager re-sends a still-firing alert every repeat_interval.
     arrivals = sorted(((when, e) for e in episodes for when in range(int(e.start) + GROUP_WAIT, int(e.end), REPEAT_INTERVAL)), key=lambda x: x[0])
 
@@ -93,7 +93,7 @@ def simulate(episodes, config):
         advance(when)
         clock[0] = alertmanager.now = when
         service.ingest([episode.alert()], when)
-    advance(clock[0] + config.max_hold_seconds + config.debounce_seconds + config.confirm_seconds + config.tick_seconds)
+    advance(clock[0] + config.max_hold_seconds + config.debounce_seconds + config.confirm_max_seconds + config.tick_seconds)
     return store.incidents(), len(mailer.sent)
 
 

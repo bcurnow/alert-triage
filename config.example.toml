@@ -11,9 +11,13 @@ state_path = "/var/lib/alert-triage/state.db"
 debounce_seconds = 900
 max_hold_seconds = 1800
 
-# After the quiet period an alert must still be firing this much later, at a second check, before it
-# is mailed, so alerts that clear on their own cost no mail.
+# After the quiet period an alert must still be firing one more of its rule's `for` (plus
+# `keep_firing_for`) later, at a second check, before it is mailed. The wait is clamped to the min and
+# max below; confirm_seconds applies to an alert with no Prometheus rule or when Prometheus is unreachable.
+prometheus_url = "https://prometheus.internal.curnowtopia.com:9090"
 confirm_seconds = 900
+confirm_min_seconds = 300
+confirm_max_seconds = 1800
 
 # An alert (by Alertmanager fingerprint) mailed or re-sent by Alertmanager inside this window is held
 # back. Each re-send restarts the window, so only an alert quiet for this long gets a new digest.

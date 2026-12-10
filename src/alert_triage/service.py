@@ -15,12 +15,13 @@ class Service:
     confirm interval, check again, mail only what survived both checks.
     """
 
-    def __init__(self, config, store, alertmanager, mailer, clock=time.time):
+    def __init__(self, config, store, alertmanager, mailer, clock=time.time, rules=None):
         self.config = config
         self.store = store
         self.alertmanager = alertmanager
         self.mailer = mailer
         self.clock = clock
+        self.rules = rules
         self.clusterer = Clusterer(config.debounce_seconds, config.max_hold_seconds)
         self._suppressed = {}
         self._confirming = []
@@ -88,7 +89,18 @@ class Service:
             if alert not in candidates:
                 self.store.remove_pending(alert.fingerprint)
         with self._lock:
-            self._confirming.append((now + self.config.confirm_seconds, incident, candidates))
+            self._confirming.append((now + self._confirm_wait(candidates), incident, candidates))
+
+    def _confirm_wait(self, candidates):
+        """Long enough for the slowest candidate's own rule to have re-proven itself, within the configured clamp."""
+        config = self.config
+        try:
+            holds = self.rules.rule_hold_seconds() if self.rules else {}
+        except Exception:
+            log.exception('could not read rule durations from Prometheus; using confirm_seconds')
+            holds = {}
+        waits = [holds.get(a.alertname, config.confirm_seconds) for a in candidates]
+        return min(max(max(waits), config.confirm_min_seconds), config.confirm_max_seconds)
 
     def _confirm_due(self, now):
         with self._lock:

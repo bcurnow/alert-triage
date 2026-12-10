@@ -179,3 +179,62 @@ def test_confirm_check_failure_fails_open(build, config):
     service.tick(now=1200)
     assert len(mailer.sent) == 1
     assert 'could not be queried' in mailer.sent[0][1]
+
+
+def _wait_until_mailed(service, mailer, start, limit=3 * 3600):
+    for t in range(start, limit, 60):
+        service.tick(now=t)
+        if mailer.sent:
+            return t
+    return None
+
+
+def test_confirm_wait_follows_the_rules_for_duration(build, config):
+    from conftest import FakeRules
+
+    config.confirm_seconds = 900
+    config.confirm_min_seconds = 300
+    config.confirm_max_seconds = 1800
+    alert = make_alert(name='SlowRule')
+    service, _, mailer, _ = build(active={alert.fingerprint}, rules=FakeRules({'SlowRule': 1200}))
+    service.ingest([alert], now=0)
+    service.tick(now=300)
+    assert _wait_until_mailed(service, mailer, 360) == 300 + 1200
+
+
+def test_confirm_wait_is_clamped_to_the_floor_and_the_cap(build, config):
+    from conftest import FakeRules
+
+    config.confirm_min_seconds = 300
+    config.confirm_max_seconds = 1800
+    quick, long = make_alert(name='Quick'), make_alert(name='Long')
+    rules = FakeRules({'Quick': 0, 'Long': 172800})
+    for alert, expected in ((quick, 300), (long, 1800)):
+        service, _, mailer, _ = build(active={alert.fingerprint}, rules=rules)
+        service.ingest([alert], now=0)
+        service.tick(now=300)
+        assert _wait_until_mailed(service, mailer, 360) == 300 + expected
+
+
+def test_an_incident_waits_for_its_slowest_alert(build, config):
+    from conftest import FakeRules
+
+    config.confirm_max_seconds = 1800
+    fast, slow = make_alert(name='Fast'), make_alert(name='Slow')
+    service, _, mailer, _ = build(active={fast.fingerprint, slow.fingerprint}, rules=FakeRules({'Fast': 300, 'Slow': 1200}))
+    service.ingest([fast, slow], now=0)
+    service.tick(now=300)
+    assert _wait_until_mailed(service, mailer, 360) == 300 + 1200
+
+
+def test_unknown_rule_or_prometheus_failure_uses_confirm_seconds(build, config):
+    from conftest import FakeRules
+
+    config.confirm_seconds = 600
+    config.confirm_min_seconds = 0
+    unknown = make_alert(name='FromElsewhere')
+    for rules in (FakeRules({}), FakeRules(fail=True)):
+        service, _, mailer, _ = build(active={unknown.fingerprint}, rules=rules)
+        service.ingest([unknown], now=0)
+        service.tick(now=300)
+        assert _wait_until_mailed(service, mailer, 360) == 300 + 600

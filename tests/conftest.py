@@ -21,6 +21,17 @@ class FakeAlertmanager:
         return self.active
 
 
+class FakeRules:
+    def __init__(self, holds=None, fail=False):
+        self.holds = holds or {}
+        self.fail = fail
+
+    def rule_hold_seconds(self):
+        if self.fail:
+            raise OSError('prometheus down')
+        return self.holds
+
+
 class FakeMailer:
     def __init__(self, fail=False):
         self.sent = []
@@ -34,15 +45,15 @@ class FakeMailer:
 
 @pytest.fixture
 def config():
-    return Config(mail_to='me@example.com', debounce_seconds=300, max_hold_seconds=1800, confirm_seconds=0, cooldown_seconds=21600)
+    return Config(mail_to='me@example.com', debounce_seconds=300, max_hold_seconds=1800, confirm_seconds=0, confirm_min_seconds=0, cooldown_seconds=21600)
 
 
 @pytest.fixture
 def build(config):
-    def factory(active=None, fail_am=False, fail_mail=False, store=None):
+    def factory(active=None, fail_am=False, fail_mail=False, store=None, rules=None):
         am = FakeAlertmanager(active=active if active is not None else set(), fail=fail_am)
         mailer = FakeMailer(fail=fail_mail)
         store = store or Store(':memory:')
-        return Service(config, store, am, mailer), am, mailer, store
+        return Service(config, store, am, mailer, rules=rules), am, mailer, store
 
     return factory
