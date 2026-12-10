@@ -1,27 +1,23 @@
 """Forget the PBS backup group of a guest that no longer exists, in every configured datastore.
 
 Everything is decided here, not by the caller: the guest must be absent from the live PVE cluster, the
-cluster must have quorum, no snapshot may be protected and the newest one must be old enough that nobody is
-still likely to restore from it. `forget=False` only reports what would be deleted.
+cluster must be quorate and fully visible to the token, no snapshot may be protected and the newest one
+must be old enough that nobody is still likely to restore from it. `forget=False` only reports what would be deleted.
 """
 
-import json
 import re
 import time
 from dataclasses import dataclass, field
 
-from alert_triage.fixes.ssh import CommandError
+from alert_triage.fixes.api import ApiError
 
 BACKUP_ID = re.compile(r'^[1-9][0-9]{2,8}$')
 STORE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
-TYPES = {'vm': 'qemu-server', 'ct': 'lxc'}
-API = 'proxmox-backup-debug'
+TYPES = ('vm', 'ct')
 
 
 @dataclass
 class Settings:
-    pve_hosts: tuple = ('pve1.internal.curnowtopia.com', 'pve2.internal.curnowtopia.com', 'pve3.internal.curnowtopia.com')
-    pbs_host: str = 'pbs.internal.curnowtopia.com'
     stores: tuple = ('pbs', 'pbs-b2')
     min_age_days: int = 14
 
@@ -43,57 +39,45 @@ class Result:
         return {'status': self.status, 'reason': self.reason, 'backup_type': self.backup_type, 'backup_id': self.backup_id, 'checks': self.checks, 'stores': self.stores}
 
 
-def _pbs_get(runner, settings, store, path, *args):
-    out = runner.run(settings.pbs_host, [API, 'api', 'get', f'/admin/datastore/{store}/{path}', *args, '--output-format', 'json'])
-    return json.loads(out)
+def validate(backup_type, backup_id, settings):
+    """Why the arguments are unacceptable, or None. Callers check this before building any backend."""
+    if backup_type not in TYPES:
+        return 'backup_type must be vm or ct'
+    if not BACKUP_ID.match(str(backup_id)):
+        return 'backup_id must be a numeric guest id'
+    if not all(STORE.match(s) for s in settings.stores):
+        return 'invalid datastore name in settings'
+    return None
 
 
-def _cluster_has_guest(runner, settings, backup_id):
-    """(True/False, detail) from the first PVE node that answers; None when none could say."""
-    last = 'no PVE host configured'
-    for host in settings.pve_hosts:
-        try:
-            status = runner.run(host, ['pvecm', 'status'])
-            if not re.search(r'^Quorate:\s+Yes\b', status, re.M):
-                return None, f'{host}: cluster is not quorate'
-            found = runner.run(host, ['find', '/etc/pve/nodes', '-maxdepth', '3', '-name', f'{backup_id}.conf'])
-        except CommandError as e:
-            last = str(e)
-            continue
-        confs = [line for line in found.splitlines() if re.search(r'/(qemu-server|lxc)/[0-9]+\.conf$', line)]
-        return bool(confs), (f'guest config exists: {confs[0]}' if confs else f'no guest config for {backup_id} on any node (asked {host})')
-    return None, last
-
-
-def run(runner, settings, backup_type, backup_id, forget=False, now=None):
+def run(pve, pbs, settings, backup_type, backup_id, forget=False, now=None):
     result = Result(backup_type=str(backup_type), backup_id=str(backup_id))
     now = time.time() if now is None else now
-    if backup_type not in TYPES:
-        return result.refuse('backup_type must be vm or ct')
-    if not BACKUP_ID.match(str(backup_id)):
-        return result.refuse('backup_id must be a numeric guest id')
-    if not all(STORE.match(s) for s in settings.stores):
-        return result.refuse('invalid datastore name in settings')
+    problem = validate(backup_type, backup_id, settings)
+    if problem:
+        return result.refuse(problem)
 
-    exists, detail = _cluster_has_guest(runner, settings, backup_id)
-    result.checks.append({'check': 'no live guest', 'ok': exists is False, 'detail': detail})
-    if exists is not False:
-        return result.refuse(detail if exists is None else 'a live guest with this id exists')
+    guests, why = pve.guests()
+    live = guests is not None and str(backup_id) in guests
+    detail = why or (f'guest {backup_id} exists in the cluster' if live else f'no guest {backup_id} among {len(guests)} in the quorate cluster')
+    result.checks.append({'check': 'no live guest', 'ok': guests is not None and not live, 'detail': detail})
+    if guests is None or live:
+        return result.refuse(detail if guests is None else 'a live guest with this id exists')
 
     present = {}
     try:
         for store in settings.stores:
-            group = next((g for g in _pbs_get(runner, settings, store, 'groups') if g['backup-type'] == backup_type and g['backup-id'] == str(backup_id)), None)
+            group = next((g for g in pbs.groups(store) if g['backup-type'] == backup_type and g['backup-id'] == str(backup_id)), None)
             if group is None:
                 result.stores[store] = {'state': 'absent'}
                 continue
-            snapshots = _pbs_get(runner, settings, store, 'snapshots', '--backup-type', backup_type, '--backup-id', str(backup_id))
+            snapshots = pbs.snapshots(store, backup_type, str(backup_id))
             protected = [s['backup-time'] for s in snapshots if s.get('protected')]
             newest = max((s['backup-time'] for s in snapshots), default=0)
             age_days = (now - newest) / 86400
             present[store] = {'snapshots': len(snapshots), 'protected': len(protected), 'newest_age_days': round(age_days, 1)}
             result.stores[store] = {'state': 'present', **present[store]}
-    except (CommandError, ValueError, KeyError) as e:
+    except (ApiError, KeyError) as e:
         return result.refuse(f'could not read PBS: {e}')
 
     if not present:
@@ -112,9 +96,9 @@ def run(runner, settings, backup_type, backup_id, forget=False, now=None):
     errors = 0
     for store in present:  # the local datastore first: the sync job then has nothing left to mirror to B2
         try:
-            runner.run(settings.pbs_host, [API, 'api', 'delete', f'/admin/datastore/{store}/groups', '--backup-type', backup_type, '--backup-id', str(backup_id)])
-            still = any(g['backup-type'] == backup_type and g['backup-id'] == str(backup_id) for g in _pbs_get(runner, settings, store, 'groups'))
-        except (CommandError, ValueError, KeyError) as e:
+            pbs.forget_group(store, backup_type, str(backup_id))
+            still = any(g['backup-type'] == backup_type and g['backup-id'] == str(backup_id) for g in pbs.groups(store))
+        except (ApiError, KeyError) as e:
             result.stores[store]['state'], result.stores[store]['error'] = 'error', str(e)
             errors += 1
             continue

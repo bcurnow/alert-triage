@@ -9,9 +9,11 @@ dependencies = []
 [project.scripts]
 alert-triage = "alert_triage.cli:main"
 alert-triage-fix = "alert_triage.fixes.cli:main"
+alert-triage-tools = "alert_triage.tools.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+tools = ["mcp>=2.3,<3"]
+dev = ["pytest", "ruff", "mcp>=2.3,<3"]
 
 [build-system]
 requires = ["setuptools>=68"]
