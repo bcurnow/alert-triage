@@ -34,8 +34,6 @@ def register(server, settings, credentials, backends=None):
             factory.read_token(credentials.path(PBS_TOKEN)),
             settings['pve_urls'],
             factory.read_token(credentials.path(PVE_TOKEN)),
-            settings.get('pbs_fingerprint'),
-            settings.get('pve_fingerprint'),
         )
 
     @server.tool(name=NAME, description=DESCRIPTION)

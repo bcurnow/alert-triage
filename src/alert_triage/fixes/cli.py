@@ -14,8 +14,6 @@ def pbs_orphan_command(args):
         factory.read_token(args.pbs_token_file),
         args.pve_url,
         factory.read_token(args.pve_token_file),
-        args.pbs_fingerprint,
-        args.pve_fingerprint,
     )
     backup_type, _, backup_id = args.group.partition('/')
     result = pbs_orphan.run(pve, pbs, settings, backup_type, backup_id, forget=args.forget)
@@ -31,10 +29,8 @@ def main(argv=None):
     p.add_argument('--forget', action='store_true', help='delete; without it only report what would be deleted')
     p.add_argument('--pbs-url', required=True)
     p.add_argument('--pbs-token-file', required=True, help='file holding user@realm!name:secret')
-    p.add_argument('--pbs-fingerprint')
     p.add_argument('--pve-url', action='append', required=True, help='PVE API URL; repeat for fallbacks')
     p.add_argument('--pve-token-file', required=True)
-    p.add_argument('--pve-fingerprint')
     p.add_argument('--store', action='append', help='datastore to clean; repeat (default: pbs and pbs-b2)')
     p.add_argument('--min-age-days', type=int, default=14)
     p.set_defaults(func=pbs_orphan_command)

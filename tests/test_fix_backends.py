@@ -1,5 +1,3 @@
-import hashlib
-
 import pytest
 
 from alert_triage.fixes import api
@@ -89,10 +87,3 @@ def test_malformed_tokens_are_rejected(bad):
 def test_only_https_urls_are_accepted():
     with pytest.raises(ApiError):
         api.ApiClient('http://pbs:8007', 'x')
-
-
-def test_fingerprint_comparison_ignores_colons_and_case():
-    der = b'certificate bytes'
-    digest = hashlib.sha256(der).hexdigest()
-    assert api.fingerprint_matches(der, ':'.join(digest[i:i + 2] for i in range(0, 64, 2)).upper())
-    assert not api.fingerprint_matches(b'other', digest)
